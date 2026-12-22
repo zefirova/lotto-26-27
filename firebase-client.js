@@ -1,4 +1,5 @@
-import { generate,valid,evaluate,winners } from './core.js';
+import { valid,evaluate,winners } from './core.js';
+import { availableSlot,slotIndex,ticketFor,CAPACITY } from './pool-allocator.js';
 const config = {
   apiKey: "AIzaSyACUTzK2A7FSyCKAkcNexSZRKwHwg2w0BQ",
   authDomain: "lotto-26-27.firebaseapp.com",
@@ -14,12 +15,12 @@ let sdk,db,uid,ticketUnsub,epoch=null,gameState=null,tickets={},myTicket=null,ti
 const prefix='events/'+event+'/';
 function path(s){return sdk.ref(db,prefix+s)}
 function parseGame(raw){if(!raw||typeof raw.epoch!=='string')throw Error('Мероприятие не найдено. Проверьте ссылку.');const draws=JSON.parse(raw.draws);if(!Array.isArray(draws)||draws.some(n=>!Number.isInteger(n)||n<1||n>90)||new Set(draws).size!==draws.length)throw Error('Повреждены данные тиража.');return {...raw,draws}}
-function ticketGrid(id,e){return generate(event+':'+e+':'+id)}
+function ticketGrid(slot,e){return ticketFor(slot,event+':'+e)}
 function cleanName(value){return typeof value==='string'?value.trim().replace(/\s+/g,' '):''}
 function nameValid(value){return typeof value==='string'&&value.length>=1&&value.length<=50&&/^\S+( \S+)*$/u.test(value)&&!/[\u0000-\u001f\u007f]/u.test(value)}
 function validProfile(p){return !!p&&nameValid(p.firstName)&&nameValid(p.lastName)}
 function fullName(p){return p.lastName+' '+p.firstName}
-function rows(){return Object.entries(tickets||{}).filter(([,t])=>validProfile(t)).map(([id,t])=>({grid:JSON.stringify(ticketGrid(id,epoch)),code:id,label:fullName(t)}))}
+function rows(){return Object.entries(tickets||{}).filter(([,t])=>validProfile(t)&&slotIndex(t.slot)>=0).map(([id,t])=>({grid:JSON.stringify(ticketGrid(t.slot,epoch)),code:id,label:fullName(t)}))}
 export function playerUrl(){let u=new URL('./index.html',location.href);u.hash=event;return u.href}
 export function connection(){return connected}
 function subscribeTickets(e,onError){
@@ -48,8 +49,8 @@ export async function connect(onChange,onError){
 }
 function playerState(){
  if(!epoch||typeof playerOpen!=='boolean'||!ticketLoaded)throw Error('Подключение к тиражу…');
- const p=validProfile(myTicket)?myTicket:null,grid=p?ticketGrid(uid,epoch):null;
- return {epoch,open:playerOpen,ticket:grid&&valid(grid)?{id:uid,firstName:p.firstName,lastName:p.lastName,name:fullName(p),grid}:null};
+ const p=validProfile(myTicket)&&slotIndex(myTicket.slot)>=0?myTicket:null,grid=p?ticketGrid(p.slot,epoch):null;
+ return {epoch,open:playerOpen,ticket:grid&&valid(grid)?{id:uid,slot:p.slot,firstName:p.firstName,lastName:p.lastName,name:fullName(p),grid}:null};
 }
 export async function api(endpoint,body){
  if(endpoint==='player')return playerState();
@@ -64,12 +65,26 @@ export async function api(endpoint,body){
    if(!validProfile(p))throw Error('Введите имя и фамилию (до 50 символов каждое).');
    const e=s.epoch;registering=true;
    try{
-     await sdk.set(path('tickets/'+e+'/'+uid),p);
-     if(epoch===e){myTicket=p;ticketLoaded=true;change()}
-   }catch(err){
-     // При двух вкладках первая успешная регистрация остаётся неизменной.
-     try{const snap=await sdk.get(path('tickets/'+e+'/'+uid));if(epoch===e&&validProfile(snap.val())){myTicket=snap.val();ticketLoaded=true;change();return playerState()}}catch{}
-     throw Error('Не удалось получить билет. Проверьте соединение и правила Firebase, возможно, тираж уже начался.');
+     // Realtime Database multi-location update reserves the chosen slot and
+     // registers the name together. Rules reject a slot taken concurrently.
+     let failedSlot=null,attempts=0;
+     while(attempts++<CAPACITY+5){
+       if(epoch!==e||!playerOpen)throw Error('Тираж уже начался или сменился.');
+       if(!connected)throw Error('Нет соединения с Firebase.');
+       const current=await sdk.get(path('tickets/'+e+'/'+uid));
+       if(validProfile(current.val())&&slotIndex(current.val().slot)>=0){myTicket=current.val();ticketLoaded=true;change();return playerState()}
+       const slots=(await sdk.get(path('slots/'+e))).val()||{};
+       const slot=availableSlot(slots);
+       if(!slot)throw Error('Все '+CAPACITY+' билетов уже выданы.');
+       if(slot===failedSlot)throw Error('Не удалось зарезервировать билет. Проверьте обновлённые правила Firebase.');
+       const profile={...p,slot};
+       try{
+         await sdk.update(path(''),{['tickets/'+e+'/'+uid]:profile,['slots/'+e+'/'+slot]:true});
+         if(epoch===e){myTicket=profile;ticketLoaded=true;change()}
+         return playerState();
+       }catch(err){failedSlot=slot;/* another player may have taken it: reload */}
+     }
+     throw Error('Не удалось получить билет. Попробуйте ещё раз.');
    }finally{registering=false}
    return playerState();
  }
@@ -79,10 +94,19 @@ export async function api(endpoint,body){
  if(endpoint==='host'){const list=rows();return {...g,count:list.length,winners:winners(list,g.draws)};}
  if(endpoint==='draw'){
   if(!connected)throw Error('Нет соединения с Firebase. Дождитесь восстановления связи.');
+  if(body.action==='reset'){
+    if(typeof body.confirmation!=='string'||body.confirmation.toLocaleLowerCase('ru-RU')!=='новый тираж')throw Error('Для сброса введите фразу «Новый тираж».');
+    if(g.revision!==body.rev)throw Error('Тираж изменился. Повторите действие.');
+    const fresh={epoch:'r'+crypto.randomUUID().replaceAll('-',''),revision:g.revision+1,open:true,draws:'[]'};
+    // One atomic request resets the draw AND deletes every historical registration
+    // and pool reservation. Rules reject a stale revision or non-host deletion.
+    try{await sdk.update(path(''),{game:fresh,tickets:null,slots:null});}
+    catch(err){throw Error('Не удалось начать новый тираж. Проверьте соединение и правила Firebase, затем повторите.');}
+    return {ok:true};
+  }
   const result=await sdk.runTransaction(path('game'),raw=>{
     if(!raw||raw.revision!==body.rev)return;let s=parseGame(raw),draws=[...s.draws],open=s.open,epoch=s.epoch;
-    if(body.action==='reset'){epoch='r'+crypto.randomUUID().replaceAll('-','');draws=[];open=true}
-    else if(body.action==='undo'){draws.pop()}
+    if(body.action==='undo'){draws.pop()}
     else if(body.action==='toggle'&&Number.isInteger(body.n)&&body.n>=1&&body.n<=90){draws=draws.includes(body.n)?draws.filter(n=>n!==body.n):[...draws,body.n];open=false}
     else return;
     return {epoch,revision:s.revision+1,open,draws:JSON.stringify(draws)};

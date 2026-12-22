@@ -12,3 +12,14 @@
 .registration .notice{min-height:0;margin:3px 0}
 .player-name{overflow-wrap:anywhere;min-width:0}
 .ticketCard .pill{flex-shrink:0}
+
+.reset-dialog{box-sizing:border-box;width:min(440px,calc(100vw - 32px));max-width:100%;margin:auto;border:1px solid #b9d1c1;border-radius:20px;padding:24px;background:#f8fbf6;color:#153a2d;box-shadow:0 12px 50px #001c1555}
+.reset-dialog::backdrop{background:rgba(0,22,15,.72)}
+.reset-dialog h2{margin:0 0 12px}
+.reset-dialog p{margin:0 0 20px;line-height:1.45}
+.reset-dialog label{display:block;font-weight:650;font-size:15px;margin-bottom:8px}
+.reset-dialog input{box-sizing:border-box;width:100%;min-height:48px;padding:12px;border:1px solid #aac3b2;border-radius:10px;background:#fff;color:#153a2d;font:inherit}
+.reset-dialog input:focus{outline:2px solid #238752;outline-offset:1px}
+.reset-actions{justify-content:flex-end;margin-top:20px}
+.reset-dialog .btn.danger{background:#9e342b;color:white}
+.reset-dialog .btn.danger:disabled{background:#dce1dc;color:#78837c;opacity:1;cursor:not-allowed}
