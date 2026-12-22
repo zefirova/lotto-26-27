@@ -23,3 +23,17 @@
 .reset-actions{justify-content:flex-end;margin-top:20px}
 .reset-dialog .btn.danger{background:#9e342b;color:white}
 .reset-dialog .btn.danger:disabled{background:#dce1dc;color:#78837c;opacity:1;cursor:not-allowed}
+
+ .player-draw-strip{display:flex;align-items:center;gap:14px;padding:12px 14px;min-width:0}
+.player-ball-group{display:flex;flex-direction:column;align-items:center;gap:5px;flex-shrink:0}
+.player-ball-label{font-size:clamp(11px,3vw,13px);line-height:1;font-weight:650;color:#d9ece2}
+.player-current-ball{width:72px;height:72px;font-size:36px}
+.player-history-group{min-width:0;flex:1;align-self:stretch;display:flex;flex-direction:column;justify-content:center;gap:6px}
+.player-history-heading{display:flex;align-items:center;justify-content:space-between;font-size:13px;font-weight:650;color:#d9ece2;gap:8px}
+.player-history-heading span:last-child{white-space:nowrap;flex-shrink:0;font-variant-numeric:tabular-nums}
+/* The invisible worst-case string reserves room for every possible preceding
+   number at initial layout. Real values share the same grid cell and wrap. */
+.player-history-text{display:grid;grid-template-columns:minmax(0,1fr);min-width:0;font-size:12px;line-height:1.5;font-weight:600;letter-spacing:-.12px;font-variant-numeric:tabular-nums;color:#f5fff8}
+.player-history-reserve,.player-history-values{grid-area:1/1;min-width:0;align-self:start;white-space:normal;overflow-wrap:anywhere;word-break:normal}
+.player-history-reserve{visibility:hidden;pointer-events:none;user-select:none}
+@media(max-width:420px){.player-draw-strip{gap:10px;padding:10px 12px}.player-current-ball{width:60px;height:60px;font-size:30px}.player-history-heading{font-size:12px}.player-history-text{line-height:1.42}}

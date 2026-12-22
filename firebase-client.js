@@ -1,4 +1,4 @@
-import { valid,evaluate,winners } from './core.js';
+import { valid,winners } from './core.js';
 import { availableSlot,slotIndex,ticketFor,CAPACITY } from './pool-allocator.js';
 const config = {
   apiKey: "AIzaSyACUTzK2A7FSyCKAkcNexSZRKwHwg2w0BQ",
@@ -11,10 +11,11 @@ const config = {
 };
 const [event,secret]=location.hash.slice(1).split(':');
 const isHost=location.pathname.endsWith('/host.html');
-let sdk,db,uid,ticketUnsub,epoch=null,gameState=null,tickets={},myTicket=null,ticketLoaded=false,connected=false,change,playerOpen=null,registering=false;
+let sdk,db,uid,ticketUnsub,epoch=null,gameState=null,tickets={},myTicket=null,ticketLoaded=false,connected=false,change,playerOpen=null,playerDraws=null,registering=false;
 const prefix='events/'+event+'/';
 function path(s){return sdk.ref(db,prefix+s)}
-function parseGame(raw){if(!raw||typeof raw.epoch!=='string')throw Error('Мероприятие не найдено. Проверьте ссылку.');const draws=JSON.parse(raw.draws);if(!Array.isArray(draws)||draws.some(n=>!Number.isInteger(n)||n<1||n>90)||new Set(draws).size!==draws.length)throw Error('Повреждены данные тиража.');return {...raw,draws}}
+function parseDraws(raw){const draws=JSON.parse(raw);if(!Array.isArray(draws)||draws.some(n=>!Number.isInteger(n)||n<1||n>90)||new Set(draws).size!==draws.length)throw Error('Повреждены данные тиража.');return draws}
+function parseGame(raw){if(!raw||typeof raw.epoch!=='string')throw Error('Мероприятие не найдено. Проверьте ссылку.');return {...raw,draws:parseDraws(raw.draws)}}
 function ticketGrid(slot,e){return ticketFor(slot,event+':'+e)}
 function cleanName(value){return typeof value==='string'?value.trim().replace(/\s+/g,' '):''}
 function nameValid(value){return typeof value==='string'&&value.length>=1&&value.length<=50&&/^\S+( \S+)*$/u.test(value)&&!/[\u0000-\u001f\u007f]/u.test(value)}
@@ -42,15 +43,16 @@ export async function connect(onChange,onError){
   if(isHost){
     sdk.onValue(path('game'),s=>{try{gameState=parseGame(s.val());subscribeTickets(gameState.epoch,onError);change()}catch(e){onError(e)}},onError);
   }else{
-    // Игрок не подписывается на game/draws, game/revision или список других игроков.
+    // Игрок читает историю бочонков, но не полный объект game и не список других игроков.
     sdk.onValue(path('game/epoch'),s=>{const e=s.val();if(typeof e!=='string'){onError(Error('Мероприятие не найдено.'));return}subscribeTickets(e,onError);change()},onError);
     sdk.onValue(path('game/open'),s=>{playerOpen=s.val();change()},onError);
+    sdk.onValue(path('game/draws'),s=>{try{playerDraws=parseDraws(s.val());change()}catch(e){onError(e)}},onError);
   }
 }
 function playerState(){
- if(!epoch||typeof playerOpen!=='boolean'||!ticketLoaded)throw Error('Подключение к тиражу…');
+ if(!epoch||typeof playerOpen!=='boolean'||!ticketLoaded||!Array.isArray(playerDraws))throw Error('Подключение к тиражу…');
  const p=validProfile(myTicket)&&slotIndex(myTicket.slot)>=0?myTicket:null,grid=p?ticketGrid(p.slot,epoch):null;
- return {epoch,open:playerOpen,ticket:grid&&valid(grid)?{id:uid,slot:p.slot,firstName:p.firstName,lastName:p.lastName,name:fullName(p),grid}:null};
+ return {epoch,open:playerOpen,draws:[...playerDraws],ticket:grid&&valid(grid)?{id:uid,slot:p.slot,firstName:p.firstName,lastName:p.lastName,name:fullName(p),grid}:null};
 }
 export async function api(endpoint,body){
  if(endpoint==='player')return playerState();
@@ -114,6 +116,6 @@ export async function api(endpoint,body){
   if(!result.committed)throw Error('Тираж изменился. Повторите действие.');
   return {ok:true};
  }
- if(endpoint==='check'){const grid=body.grid;if(!valid(grid))throw Error('Билет не соответствует правилам лото.');const t=rows().find(t=>t.grid===JSON.stringify(grid));return {check:evaluate(grid,g.draws),registered:!!t,name:t?.label};}
+
  throw Error('Неизвестная операция');
 }
